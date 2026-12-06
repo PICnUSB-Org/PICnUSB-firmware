@@ -16,27 +16,34 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * @file sense.h
+ * @brief Bounded CDC Sense line protocol for identification, sensors and RGB.
+ */
 #ifndef PICNUSB_CDC_SENSE_H_
 #define PICNUSB_CDC_SENSE_H_
 
-#include <stdbool.h>
 #include <stdint.h>
 
-typedef enum {
-  kSenseIncomplete,
-  kSenseRead,
-  kSenseInvalid,
-} SenseCommand;
+// The longest reply is the identification string, including CRLF.
+#define PICNUSB_IDN_REPLY "PICnUSB, MaxEELabs, 1.0.0\r\n"
+enum { kSenseReplyCapacity = sizeof(PICNUSB_IDN_REPLY) - 1u };
 
-// Start a new session with a zero-initialized parser.
-typedef struct {
-  uint8_t matched;
-  bool invalid;
-} SenseParser;
+/**
+ * @brief Discard a partial command at a CDC session boundary.
+ * @note Main context only. RGB settings belong to the USB configuration.
+ */
+void SenseReset(void);
 
-enum { kSenseReplySize = sizeof("PIN7=0000 PIN3=0000\r\n") };
+/**
+ * @brief Consume an ASCII byte and execute a CR- or LF-terminated command.
+ * @param value Received byte, copied into module-owned storage as needed.
+ * @param reply Caller-owned buffer of at least kSenseReplyCapacity bytes.
+ * @return Reply length, or zero for a partial line, an empty line or a
+ * successful write. Replies end in CRLF and have no NUL terminator.
+ * Invalid or overlong lines return ERR.
+ * @note Main context on a configured, awake device. Retains no caller buffers.
+ */
+uint8_t SenseFeed(uint8_t value, uint8_t *reply);
 
-SenseCommand SenseFeed(SenseParser *parser, uint8_t byte);
-void SenseFormatReply(char *reply, uint16_t pin7_count, uint16_t pin3_count);
-
-#endif  // PICNUSB_CDC_SENSE_H_
+#endif

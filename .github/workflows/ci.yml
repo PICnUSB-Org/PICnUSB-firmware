@@ -51,8 +51,10 @@ jobs:
       - name: Test CDC Sense command handling
         run: |
           mkdir -p _build
-          cc -std=c99 -Wall -Wextra -Werror -I examples/cdc-sense/sense \
-            tests/cdc_sense_test.c examples/cdc-sense/sense/sense.c -o _build/cdc-sense-test
+          cc -std=c99 -Wall -Wextra -Werror -I tests/mocks -I src/board \
+            -I examples/cdc-sense/app -I examples/cdc-sense/sense \
+            tests/cdc_sense_test.c examples/cdc-sense/sense/sense.c \
+            examples/cdc-sense/app/status_led.c -o _build/cdc-sense-test
           _build/cdc-sense-test
       - name: Install build tools
         run: |

@@ -16,16 +16,32 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * @file board_led.h
+ * @brief Drive the onboard pixel with 8-bit RGB channel values.
+ */
 #ifndef PICNUSB_BOARD_LED_H_
 #define PICNUSB_BOARD_LED_H_
 
-typedef enum {
-  kBoardLedOff,
-  kBoardLedRed,
-  kBoardLedGreen,
+#include <stdint.h>
+
+typedef struct {
+    uint8_t red;
+    uint8_t green;
+    uint8_t blue;
 } BoardLedColor;
 
+/**
+ * @brief Initialize the onboard pixel on RA5 and latch black.
+ * @note Call from main after BoardClockInit().
+ */
 void BoardLedInit(void);
+
+/**
+ * @brief Update the onboard pixel if its RGB values have changed.
+ * @param color Channel values to display at full scale.
+ * @note Main context. The driver owns the frame and retains no caller data.
+ */
 void BoardLedSet(BoardLedColor color);
 
 #endif  // PICNUSB_BOARD_LED_H_

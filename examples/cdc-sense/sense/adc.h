@@ -16,13 +16,36 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * @file adc.h
+ * @brief Polled sampling of the board's light and temperature inputs.
+ */
 #ifndef PICNUSB_CDC_SENSE_ADC_H_
 #define PICNUSB_CDC_SENSE_ADC_H_
 
 #include <stdbool.h>
 #include <stdint.h>
 
+/**
+ * @brief Set up AN7 and AN3, allow the sensor filters to settle and start ADC.
+ * @note Call once from main after BoardClockInit().
+ */
 void SenseAdcInit(void);
-bool SenseAdcRead(uint16_t *pin7, uint16_t *pin3);
+
+/**
+ * @brief Poll the ADC and publish each complete pair of sensor counts.
+ * @note Call from main after SenseAdcInit(). Retains the previous pair until
+ * both channels have completed their next conversions.
+ */
+void SenseAdcTasks(void);
+
+/**
+ * @brief Copy the latest complete ADC pair into caller-owned storage.
+ * @param light Output for the raw light count on AN7 (pin 7).
+ * @param temperature Output for the raw thermistor count on AN3 (pin 3).
+ * @return True when a pair was copied. False leaves both outputs untouched.
+ * @note Main context. The ADC retains neither pointer.
+ */
+bool SenseAdcLatest(uint16_t *light, uint16_t *temperature);
 
 #endif  // PICNUSB_CDC_SENSE_ADC_H_

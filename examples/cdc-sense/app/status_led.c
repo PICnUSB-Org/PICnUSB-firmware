@@ -16,48 +16,154 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * @file status_led.c
+ * @brief Render the USB indicator and solid RGB output without blocking polling.
+ */
 #include "status_led.h"
 
-#include <stdint.h>
 #include <xc.h>
 
-#include "board_led.h"
+// 128 steps at 32 ms give a little over four seconds per breath.
+enum {
+    kFadeHalfSteps = 64,
+    kFadeSteps = 2 * kFadeHalfSteps,
+    kFadeStepMs = 32
+};
 
-static bool blinking;
-static bool blink_on;
-static uint16_t blink_ms;
+typedef enum {
+    kUnconfigured,
+    kConfigured,
+    kSuspended
+} StatusLedState;
 
-void StatusLedInit(void) {
-  // Timer2 ticks every ms at 48 MHz with 1:16 prescale and 1:3 postscale.
-  T2CON = 0;
-  TMR2 = 0;
-  PR2 = 249;
-  PIR1bits.TMR2IF = 0;
-  T2CONbits.T2CKPS = 2;
-  T2CONbits.T2OUTPS = 2;
-  T2CONbits.TMR2ON = 1;
+// Settings and rendering state belong to the main loop.
+static StatusLedSettings settings;
+static StatusLedState last_state;
+static uint16_t last_step_at;
+static uint8_t phase;
+static bool frame_pending;
+
+// The Timer2 ISR updates this tick counter while the main loop polls USB.
+static volatile uint16_t milliseconds;
+
+/**
+ * @brief Read the wrapping millisecond counter atomically.
+ * @return Timer2 ticks since initialization, modulo 65536.
+ */
+static uint16_t Milliseconds(void) {
+    bool interrupts_enabled = INTCONbits.GIE;
+    INTCONbits.GIE = 0;
+    uint16_t now = milliseconds;
+    INTCONbits.GIE = interrupts_enabled;
+
+    return now;
 }
 
-void StatusLedTasks(bool configured, bool port_open, bool suspended) {
-  bool tick = PIR1bits.TMR2IF;
-  if (tick) {
-    PIR1bits.TMR2IF = 0;
-  }
-
-  BoardLedColor color = kBoardLedOff;
-  if (!configured) {
-    if (!blinking) {
-      blink_on = true;
-      blink_ms = 0;
-    } else if (tick && ++blink_ms == 500) {
-      blink_on = !blink_on;
-      blink_ms = 0;
+/**
+ * @brief Count milliseconds independently of USB polling and SOF.
+ * @note Interrupt context. The ISR leaves USB and RGB work to the main loop.
+ */
+void __interrupt() StatusLedInterrupt(void) {
+    if (PIE1bits.TMR2IE && PIR1bits.TMR2IF) {
+        PIR1bits.TMR2IF = 0;
+        ++milliseconds;
     }
-    color = blink_on ? kBoardLedRed : kBoardLedOff;
-  } else if (!suspended) {
-    color = port_open ? kBoardLedGreen : kBoardLedRed;
-  }
-  blinking = !configured;
+}
 
-  BoardLedSet(color);
+void StatusLedInit(void) {
+    BoardLedInit();
+
+    // Fosc/4 = 12 MHz; prescale 16, period 250, postscale 3 gives 1 ms.
+    INTCONbits.GIE = 0;
+    PIE2bits.USBIE = 0;
+    milliseconds = 0;
+    T2CON = 0;
+    PR2 = 249;
+    TMR2 = 0;
+    PIR1bits.TMR2IF = 0;
+    T2CON = 0x16;
+    PIE1bits.TMR2IE = 1;
+    INTCONbits.PEIE = 1;
+    INTCONbits.GIE = 1;
+
+    last_state = kUnconfigured;
+    StatusLedResetColor();
+}
+
+void StatusLedResetColor(void) {
+    settings = (StatusLedSettings){{0, 255, 0}, 255, false};
+    last_step_at = Milliseconds();
+    phase = 0;
+    frame_pending = true;
+}
+
+void StatusLedSetColor(BoardLedColor color) {
+    settings.color = color;
+    settings.solid = true;
+    frame_pending = true;
+}
+
+void StatusLedSetBrightness(uint8_t brightness) {
+    settings.brightness = brightness;
+    frame_pending = frame_pending || settings.solid;
+}
+
+StatusLedSettings StatusLedGetSettings(void) {
+    return settings;
+}
+
+/**
+ * @brief Apply 8-bit linear brightness before handing the RGB byte to the driver.
+ * @param channel Unscaled channel value.
+ * @param brightness Linear brightness from 0 to 255.
+ * @return Scaled channel rounded to the nearest byte.
+ */
+static uint8_t ScaleChannel(uint8_t channel, uint8_t brightness) {
+    return (uint8_t)(((uint16_t)channel * brightness + 127u) / 255u);
+}
+
+void StatusLedTasks(bool configured, bool suspended) {
+    StatusLedState state = kUnconfigured;
+    if (configured) {
+        state = suspended ? kSuspended : kConfigured;
+    }
+
+    uint16_t now = Milliseconds();
+    bool solid = state == kConfigured && settings.solid;
+    if (state != last_state) {
+        if (state == kUnconfigured) {
+            StatusLedResetColor();
+        }
+        last_state = state;
+        last_step_at = now;
+        phase = 0;
+    } else if (!frame_pending) {
+        if (state == kSuspended || solid ||
+            (uint16_t)(now - last_step_at) < kFadeStepMs) {
+            return;
+        }
+
+        last_step_at += kFadeStepMs;
+        phase = (phase + 1u) % kFadeSteps;
+    }
+
+    BoardLedColor color = {0, 0, 0};
+    if (solid) {
+        color.red = ScaleChannel(settings.color.red, settings.brightness);
+        color.green = ScaleChannel(settings.color.green, settings.brightness);
+        color.blue = ScaleChannel(settings.color.blue, settings.brightness);
+    } else if (state != kSuspended) {
+        // The squared ramp softens the transition near black and peaks at 80.
+        uint8_t level = phase <= kFadeHalfSteps ? phase : kFadeSteps - phase;
+        uint8_t intensity = ((uint16_t)level * level * 5u + 128u) / 256u;
+        if (state == kConfigured) {
+            color.green = intensity;
+        } else {
+            color.red = intensity;
+        }
+    }
+
+    BoardLedSet(color);
+    frame_pending = false;
 }

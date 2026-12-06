@@ -16,40 +16,77 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * @file adc.c
+ * @brief Poll thermistor AN3 and light sensor AN7 without interrupts.
+ */
 #include "adc.h"
 
 #include <xc.h>
 
 #include "board.h"
 
+// Main-owned snapshot, never modified from an interrupt or USB callback.
+static uint16_t latest_temperature;
+
+static uint16_t latest_light;
+
+// Publish only complete pairs, leaving the previous pair intact during AN7.
+static uint16_t pending_temperature;
+
+static bool sampling_light;
+
+static bool valid;
+
 void SenseAdcInit(void) {
-  // Pin 7 uses AN7/RC3. Pin 3 uses AN3/RA4.
-  TRISCbits.TRISC3 = 1;
-  TRISAbits.TRISA4 = 1;
-  ANSELCbits.ANSC3 = 1;
-  ANSELAbits.ANSA4 = 1;
-  WPUAbits.WPUA4 = 0;
+    valid = false;
+    sampling_light = false;
+    ADCON0 = 0;
+    PIE1bits.ADIE = 0;
+    PIR1bits.ADIF = 0;
+    TRISAbits.TRISA4 = 1;
+    WPUAbits.WPUA4 = 0;
+    ANSELAbits.ANSA4 = 1;
+    TRISCbits.TRISC3 = 1;
+    ANSELCbits.ANSC3 = 1;
 
-  ADCON1 = 0;  // Use VDD and VSS as ADC references.
-  ADCON1bits.ADFM = 1;
-  ADCON1bits.ADCS = 6;  // FOSC/64 gives a 1.33 us ADC clock.
-  ADCON0bits.ADON = 1;
+    // Right justified, FOSC/64 gives TAD=1.333 us; references are VDD and VSS.
+    ADCON1 = 0xe0;
+    ADCON2 = 0;
+    ADCON0 = 0x0d; // CHS=3 (AN3), ADON=1, GO=0.
+    __delay_ms(10);
+    ADCON0bits.GO = 1;
 }
 
-static bool ReadChannel(uint8_t channel, uint16_t *count) {
-  ADCON0bits.CHS = channel;
-  __delay_us(20);
-  ADCON0bits.GO = 1;
-  for (uint8_t attempts = 0; attempts < 100; ++attempts) {
-    if (!ADCON0bits.GO) {
-      *count = ((uint16_t)ADRESH << 8) | ADRESL;
-      return true;
+void SenseAdcTasks(void) {
+    if (ADCON0bits.GO) {
+        return;
     }
-  }
-  ADCON0bits.GO = 0;
-  return false;
+
+    uint16_t raw = ((uint16_t)ADRESH << 8) | ADRESL;
+    if (sampling_light) {
+        latest_temperature = pending_temperature;
+        latest_light = raw;
+        valid = true;
+    } else {
+        pending_temperature = raw;
+    }
+    PIR1bits.ADIF = 0;
+
+    sampling_light = !sampling_light;
+    ADCON0 = sampling_light ? 0x1d : 0x0d;
+
+    // Acquire after each channel change before starting the next conversion.
+    __delay_us(20);
+    ADCON0bits.GO = 1;
 }
 
-bool SenseAdcRead(uint16_t *pin7, uint16_t *pin3) {
-  return ReadChannel(7, pin7) && ReadChannel(3, pin3);
+bool SenseAdcLatest(uint16_t *light, uint16_t *temperature) {
+    if (!valid || temperature == 0 || light == 0) {
+        return false;
+    }
+
+    *temperature = latest_temperature;
+    *light = latest_light;
+    return true;
 }
