@@ -16,122 +16,160 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * @file main.c
+ * @brief Poll USB, sensors and the onboard LED for the CDC Sense example.
+ */
+#include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 #include <xc.h>
 
 #include "adc.h"
 #include "board.h"
-#include "board_led.h"
 #include "sense.h"
 #include "status_led.h"
 #include "usb.h"
 #include "usb_device_cdc.h"
 
-// MLA exports the host's control line state from usb_device_cdc.c.
-extern CONTROL_SIGNAL_BITMAP control_signal_bitmap;
+// Main-owned copies; MLA owns its separate fixed-address endpoint buffers.
+static uint8_t received[CDC_DATA_OUT_EP_SIZE];
 
-static SenseParser parser;
-static uint8_t rx[CDC_DATA_OUT_EP_SIZE];
-static uint8_t rx_length;
-static uint8_t rx_offset;
-static char reply[kSenseReplySize];
+static uint8_t received_length;
 
-static void ResetCommand(void) {
-  parser.matched = 0;
-  parser.invalid = false;
-  rx_length = 0;
-  rx_offset = 0;
+static uint8_t received_at;
+
+// MLA retains this buffer until USBUSARTIsTxTrfReady() becomes true again.
+static uint8_t reply[kSenseReplyCapacity];
+
+// DTR comes from the terminal's SET_CONTROL_LINE_STATE request, not enumeration.
+static bool port_open;
+
+/**
+ * @brief Discard parser state and bytes already copied from a previous session.
+ */
+static void ResetSession(void) {
+    received_length = received_at = 0;
+    SenseReset();
 }
 
-bool USER_USB_CALLBACK_EVENT_HANDLER(USB_EVENT event, void *data,
-                                     uint16_t size) {
-  (void)data;
-  (void)size;
-  switch ((uint8_t)event) {
-    case EVENT_CONFIGURED:
-      control_signal_bitmap._byte = 0;
-      ResetCommand();
-      CDCInitEP();
-      break;
-    case EVENT_EP0_REQUEST:
-      USBCheckCDCRequest();
-      if (!control_signal_bitmap.DTE_PRESENT) {
-        ResetCommand();
-      }
-      break;
-    default:
-      break;
-  }
-  return true;
-}
+/**
+ * @brief Dispatch MLA events while USBDeviceTasks() runs in main context.
+ * @param event MLA lifecycle or control-request event.
+ * @param data Optional event payload, forwarded for terminated CDC transfers.
+ * @param size Payload length, forwarded to the CDC event handler.
+ * @return True for every event, matching the MLA application callback contract.
+ * @note Configuration initializes CDC endpoints; suspend/resume gates SOF-based
+ * oscillator tuning. EP0 class requests are handled by the upstream CDC driver.
+ */
+bool USER_USB_CALLBACK_EVENT_HANDLER(USB_EVENT event, void *data, uint16_t size) {
+    switch ((unsigned int)event) {
+        case EVENT_CONFIGURED:
+            port_open = false;
+            ResetSession();
+            StatusLedResetColor();
+            CDCInitEP();
+            break;
 
-static void SendSenseReply(SenseCommand command) {
-  if (command == kSenseInvalid) {
-    memcpy(reply, "ERR CMD\r\n", sizeof("ERR CMD\r\n"));
-    putUSBUSART((uint8_t *)reply, sizeof("ERR CMD\r\n") - 1);
-    return;
-  }
+        case EVENT_EP0_REQUEST:
+            // MLA copies wLength into line_coding: reject malformed lengths.
+            if (SetupPkt.bRequest != SET_LINE_CODING || SetupPkt.wLength == 7) {
+                USBCheckCDCRequest();
+            }
+            if (SetupPkt.bmRequestType == 0x21 &&
+                SetupPkt.bRequest == SET_CONTROL_LINE_STATE &&
+                SetupPkt.wIndex == CDC_COMM_INTF_ID && SetupPkt.wLength == 0) {
+                bool opened = (SetupPkt.wValue & 1u) != 0;
+                if (opened != port_open) {
+                    port_open = opened;
+                    ResetSession();
+                }
+            }
+            break;
 
-  uint16_t pin7;
-  uint16_t pin3;
-  if (SenseAdcRead(&pin7, &pin3)) {
-    SenseFormatReply(reply, pin7, pin3);
-    putUSBUSART((uint8_t *)reply, kSenseReplySize - 1);
-  } else {
-    memcpy(reply, "ERR ADC\r\n", sizeof("ERR ADC\r\n"));
-    putUSBUSART((uint8_t *)reply, sizeof("ERR ADC\r\n") - 1);
-  }
-}
+        case EVENT_SUSPEND:
+            ACTCONbits.ACTEN = 0;
+            ResetSession();
+            break;
 
-static void CdcTasks(bool port_open) {
-  CDCTxService();
-  if (!port_open) {
-    ResetCommand();
-    // Drain OUT data from the closed session so it cannot form a new command.
-    getsUSBUSART(rx, sizeof(rx));
-    return;
-  }
-  if (!USBUSARTIsTxTrfReady()) {
-    return;
-  }
+        case EVENT_RESUME:
+            ACTCONbits.ACTEN = 1;
+            break;
 
-  if (rx_offset == rx_length) {
-    rx_length = getsUSBUSART(rx, sizeof(rx));
-    rx_offset = 0;
-  }
-  while (rx_offset < rx_length) {
-    SenseCommand command = SenseFeed(&parser, rx[rx_offset++]);
-    if (command != kSenseIncomplete) {
-      SendSenseReply(command);
-      CDCTxService();
-      return;
+        case EVENT_TRANSFER_TERMINATED:
+            USBCDCEventHandler(event, data, size);
+            ResetSession();
+            break;
+
+        default:
+            break;
     }
-  }
+
+    return true;
 }
 
+/**
+ * @brief Advance CDC transfers and execute complete commands when DTR is set.
+ * @note Main context while USB is configured and awake. The static reply
+ * remains owned by MLA until transmission completes.
+ */
+static void CdcTasks(void) {
+    CDCTxService();
+    if (!port_open) {
+        // Drain OUT data from the closed terminal session.
+        getsUSBUSART(received, sizeof(received));
+        return;
+    }
+
+    if (!USBUSARTIsTxTrfReady()) {
+        return;
+    }
+
+    if (received_at == received_length) {
+        received_length = getsUSBUSART(received, sizeof(received));
+        received_at = 0;
+    }
+
+    while (received_at < received_length) {
+        uint8_t length = SenseFeed(received[received_at++], reply);
+        if (length != 0) {
+            putUSBUSART(reply, length);
+            break;
+        }
+    }
+    CDCTxService();
+}
+
+/**
+ * @brief Start the PIC16F1455 and service the example in main context.
+ * @note Timer2 supplies the RGB animation clock. USB is polled.
+ */
 void main(void) {
-  BoardClockInit();
-  BoardLedInit();
-  SenseAdcInit();
-  StatusLedInit();
+    BoardClockInit();
 
-  ACTCONbits.ACTSRC = 1;  // USB host start-of-frame packets.
-  ACTCONbits.ACTEN = 1;
-  USBDeviceInit();
-  USBDeviceAttach();
+    // Release the two sensor inputs from any competing outputs.
+    PWM2CON = 0;
+    DACCON0 = 0;
+    SenseAdcInit();
+    StatusLedInit();
 
-  while (1) {
-    USBDeviceTasks();
-    bool configured = USBGetDeviceState() == CONFIGURED_STATE;
-    bool suspended = USBIsDeviceSuspended();
-    bool port_open = configured && control_signal_bitmap.DTE_PRESENT;
-    if (!configured) {
-      control_signal_bitmap._byte = 0;
-      ResetCommand();
-    } else if (!suspended) {
-      CdcTasks(port_open);
+    ACTCONbits.ACTSRC = 1; // Tune from full-speed USB SOF.
+    ACTCONbits.ACTEN = 1;
+    USBDeviceInit();
+    USBDeviceAttach();
+
+    while (1) {
+        SenseAdcTasks();
+        USBDeviceTasks();
+        bool configured = USBGetDeviceState() == CONFIGURED_STATE;
+        bool suspended = USBIsDeviceSuspended();
+
+        if (!configured) {
+            port_open = false;
+            ResetSession();
+        } else if (!suspended) {
+            CdcTasks();
+        }
+
+        StatusLedTasks(configured, suspended);
     }
-    StatusLedTasks(configured, port_open, suspended);
-  }
 }

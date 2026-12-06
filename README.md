@@ -8,18 +8,35 @@ Firmware examples for the PICnUSB board with a 14-pin PIC16F1455. Each example b
 
 ## Try CDC Sense
 
-Program the `default` image and connect the board by USB. Open **PICnUSB CDC Sense** or **USB Serial Device** in a terminal with DTR asserted and flow control disabled. Any baud rate works because the example uses native USB. Send `SENSE?` followed by CR, LF, or CRLF.
+Program the `default` image and connect the board by USB. Open **PICnUSB CDC
+Sense** or **USB Serial Device** in a terminal with DTR asserted and flow
+control disabled. Any baud rate works with native USB. Commands are
+case-insensitive and accept CR, LF or CRLF. Replies end in CRLF.
 
-```text
-SENSE?
-PIN7=0512 PIN3=0768
-```
+| Command | Reply or action |
+| --- | --- |
+| `*IDN?` | `PICnUSB, MaxEELabs, 1.0.0` |
+| `MEAS:LIGHT? 1` | Latest raw light ADC count, 0–1023 |
+| `MEAS:TEMP? 1` | Latest raw thermistor ADC count, 0–1023 |
+| `RGB?` | Color, effect and solid brightness, for example `0,255,0,BREATHE,255` |
+| `RGB:COLOR?` | Unscaled color as `R,G,B` |
+| `RGB:COLOR 0,0,255` | Set a solid blue color. Each channel accepts 0–255. |
+| `RGB:BRI?` | Stored solid brightness, 0–255 |
+| `RGB:BRI 128` | Set solid brightness. The value also applies to the next solid color. |
+| `RGB:EFFECT?` | `BREATHE` or `SOLID` |
 
-Each value is a fresh 10-bit ADC count from 0 to 1023, printed as four decimal digits. Pin 7 is RC3/AN7 and pin 3 is RA4/AN3. The ADC uses VDD and VSS as its references. Bridge JP1 for the onboard phototransistor on pin 7 and JP2 for the onboard thermistor on pin 3. [Board schematic](https://github.com/PICnUSB-Org/PICnUSB-hardware/blob/main/electronics/exports/schematic.pdf)
+Successful RGB writes send no reply. Malformed commands return `ERR`.
+Measurements return `WAIT adc` until the first pair is ready.
 
-The onboard LED blinks red before the host configures USB, stays red while the serial port is closed, and turns solid green when the host asserts DTR. Both colors use 20% brightness. The LED turns off during USB suspend.
+The onboard LED breathes red before USB is configured and green once configured,
+even with the terminal closed. A solid color overrides the green breath. The
+default solid brightness is 255, and brightness 0 turns solid output dark.
+Closing the terminal preserves RGB settings. USB suspend blanks the LED until
+resume. Loss of USB configuration or re-enumeration resets the RGB settings.
 
-The device replies with `ERR CMD` for an invalid command and `ERR ADC` if the ADC cannot produce a valid reading. All replies end in CRLF.
+Pin 7 is RC3/AN7 and pin 3 is RA4/AN3. The ADC uses VDD and VSS as its references.
+Bridge JP1 for the onboard phototransistor on pin 7 and JP2 for the onboard
+thermistor on pin 3. [Board schematic](https://github.com/PICnUSB-Org/PICnUSB-hardware/blob/main/electronics/exports/schematic.pdf)
 
 ## Build in VS Code
 
@@ -72,14 +89,21 @@ CDC Sense uses Microchip's CDC demo ID `04D8:000A` for bench builds. Add `-DPICN
 
 Connect the PICkit Basic to ICSP and power the target. Select the probe serial number in MPLAB Project Properties and run **MPLAB: Program device**. The project uses low-voltage entry and minimum programming speed. Local tool settings, generated CMake files, and build output are ignored.
 
-To verify readings on hardware, send `SENSE?` while changing the light on the phototransistor or warming the thermistor. Check that the corresponding count changes. Close and reopen the terminal to verify the red and green transitions.
+To verify readings on hardware, send `MEAS:LIGHT? 1` while covering the
+phototransistor and `MEAS:TEMP? 1` while warming the thermistor. Check that each
+count responds. Verify that green breathing starts before the terminal opens.
+Set solid blue and confirm that it persists after closing the terminal. Check
+that USB suspend blanks the LED and that re-enumeration returns it to green
+breathing.
 
-Run the parser and ADC count formatting tests with a native C compiler.
+Run the protocol and RGB lifecycle tests with a native C compiler.
 
 ```sh
 mkdir -p _build
-cc -std=c99 -Wall -Wextra -Werror -I examples/cdc-sense/sense \
-  tests/cdc_sense_test.c examples/cdc-sense/sense/sense.c -o _build/cdc-sense-test
+cc -std=c99 -Wall -Wextra -Werror -I tests/mocks -I src/board \
+  -I examples/cdc-sense/app -I examples/cdc-sense/sense \
+  tests/cdc_sense_test.c examples/cdc-sense/sense/sense.c \
+  examples/cdc-sense/app/status_led.c -o _build/cdc-sense-test
 _build/cdc-sense-test
 ```
 

@@ -16,21 +16,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * @file board_led.c
+ * @brief Adapt the single onboard pixel to the PIC16-RGB driver.
+ */
 #include "board_led.h"
 
 #include <ws2812.h>
 
-static BoardLedColor current_color;
-
 void BoardLedInit(void) {
-  Ws2812Init(kWs2812ChainMain, 1);
-  current_color = kBoardLedOff;
+    Ws2812Init(kWs2812ChainMain, 1);
 }
 
 void BoardLedSet(BoardLedColor color) {
-  if (color != current_color) {
-    current_color = color;
-    Ws2812SetColor(kWs2812ChainMain, 0, color == kBoardLedRed ? 255 : 0,
-                   color == kBoardLedGreen ? 255 : 0, 0, 20);
-  }
+    Ws2812Color pixel = {color.red, color.green, color.blue};
+    Ws2812SetPixel(kWs2812ChainMain, 0, pixel, 100);
+    Ws2812ShowIfDirty(kWs2812ChainMain);
 }

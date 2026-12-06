@@ -49,6 +49,7 @@ target_sources(${firmware_target} PRIVATE
     "${mla_usb_SOURCE_DIR}/src/usb_device_cdc.c")
 target_include_directories(${firmware_target} PRIVATE
     "${project_root}/src/board"
+    "${project_root}/examples/cdc-sense/app"
     "${project_root}/examples/cdc-sense/sense"
     "${project_root}/examples/cdc-sense/usb"
     "${mla_usb_SOURCE_DIR}/inc")
