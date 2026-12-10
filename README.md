@@ -5,6 +5,7 @@ Firmware examples for the PICnUSB board with a 14-pin PIC16F1455. Each example b
 | Example | MPLAB configuration | Outputs |
 | --- | --- | --- |
 | [CDC Sense](examples/cdc-sense/) | `default` | `out/PICnUSB/default.hex` and `out/PICnUSB/default.elf` |
+| [I²C LCD](examples/lcd-i2c/README.md) | `lcd-i2c` | `out/PICnUSB/lcd-i2c.hex` and `out/PICnUSB/lcd-i2c.elf` |
 
 ## Try CDC Sense
 
@@ -75,8 +76,9 @@ CDC Sense uses Microchip's CDC demo ID `04D8:000A` for bench builds. Add `-DPICN
 
 - `examples/cdc-sense/app/` contains the entry point, CDC session handling, and status LED behavior.
 - `examples/cdc-sense/sense/` contains ADC sampling, command parsing, and raw count formatting.
-- `examples/cdc-sense/usb/` contains the USB descriptors and MLA configuration.
+- `examples/lcd-i2c/` contains the LCD demo, MSSP I²C driver and wiring guide.
 - `src/board/` contains shared clock and onboard LED drivers.
+- `src/usb/` contains shared CDC descriptors and MLA configuration.
 
 ## Add an example
 

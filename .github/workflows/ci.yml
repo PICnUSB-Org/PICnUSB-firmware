@@ -56,6 +56,13 @@ jobs:
             tests/cdc_sense_test.c examples/cdc-sense/sense/sense.c \
             examples/cdc-sense/app/status_led.c -o _build/cdc-sense-test
           _build/cdc-sense-test
+      - name: Test LCD row commands
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -I examples/lcd-i2c/app \
+            -I examples/lcd-i2c/lcd -I examples/lcd-i2c/i2c \
+            tests/lcd_i2c_test.c examples/lcd-i2c/app/lcd_command.c \
+            examples/lcd-i2c/lcd/lcd.c -o _build/lcd-i2c-test
+          _build/lcd-i2c-test
       - name: Install build tools
         run: |
           npm install --global @mplab/cli@0.9.6
@@ -73,9 +80,9 @@ jobs:
       - name: Install MPLAB project packs
         run: mplab packs install --project .vscode/PICnUSB.mplab.json
       - name: Build MPLAB project
-        run: >-
-          mplab project build .vscode/PICnUSB.mplab.json --configuration default
-          --toolchain /opt/microchip/xc8/v3.10
+        run: |
+          mplab project build .vscode/PICnUSB.mplab.json --configuration default --toolchain /opt/microchip/xc8/v3.10
+          mplab project build .vscode/PICnUSB.mplab.json --configuration lcd-i2c --toolchain /opt/microchip/xc8/v3.10
       - name: Upload firmware
         uses: actions/upload-artifact@v4
         with:
@@ -83,4 +90,6 @@ jobs:
           path: |
             out/PICnUSB/default.elf
             out/PICnUSB/default.hex
+            out/PICnUSB/lcd-i2c.elf
+            out/PICnUSB/lcd-i2c.hex
           if-no-files-found: error

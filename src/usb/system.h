@@ -16,14 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef PICNUSB_CDC_SENSE_FIXED_ADDRESS_MEMORY_H_
-#define PICNUSB_CDC_SENSE_FIXED_ADDRESS_MEMORY_H_
+#ifndef PICNUSB_USB_SYSTEM_H_
+#define PICNUSB_USB_SYSTEM_H_
 
-// MLA places EP0 after the BDT at 0x2000. The CDC buffers start after EP0.
-#define FIXED_ADDRESS_MEMORY
-#define IN_DATA_BUFFER_ADDRESS_TAG __at(0x2040)
-#define OUT_DATA_BUFFER_ADDRESS_TAG __at(0x2060)
-#define CONTROL_BUFFER_ADDRESS_TAG
-#define DRIVER_DATA_ADDRESS_TAG
+// Device header required by the MLA sources.
+#include <xc.h>
 
-#endif  // PICNUSB_CDC_SENSE_FIXED_ADDRESS_MEMORY_H_
+#endif  // PICNUSB_USB_SYSTEM_H_

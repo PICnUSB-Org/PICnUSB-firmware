@@ -16,10 +16,23 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef PICNUSB_CDC_SENSE_SYSTEM_H_
-#define PICNUSB_CDC_SENSE_SYSTEM_H_
+#ifndef PICNUSB_LCD_I2C_LCD_SERIAL_H_
+#define PICNUSB_LCD_I2C_LCD_SERIAL_H_
 
-// Device header required by the MLA sources.
-#include <xc.h>
+#include "lcd_display.h"
 
-#endif  // PICNUSB_CDC_SENSE_SYSTEM_H_
+/**
+ * @brief Initialize and attach the native USB CDC device.
+ * @note Call once after BoardClockInit().
+ */
+void LcdSerialInit(void);
+
+/**
+ * @brief Poll USB and service commands from the current DTR session.
+ * @param event Result of the latest display poll. Failures are reported only
+ * to the session that submitted the write.
+ * @note Call each main-loop iteration from main context.
+ */
+void LcdSerialTasks(LcdWriteEvent event);
+
+#endif  // PICNUSB_LCD_I2C_LCD_SERIAL_H_

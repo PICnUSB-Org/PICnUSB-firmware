@@ -27,10 +27,45 @@
                     "include": "src/board/*.h"
                 },
                 {
+                    "include": "src/usb/*.h"
+                },
+                {
+                    "include": "src/usb/*.c"
+                },
+                {
                     "include": "examples/cdc-sense/**/*.h"
                 },
                 {
                     "include": "examples/cdc-sense/**/*.c"
+                }
+            ]
+        },
+        {
+            "name": "lcd-i2c",
+            "files": [
+                {
+                    "include": "src/board/*.c"
+                },
+                {
+                    "include": "src/board/*.h"
+                },
+                {
+                    "include": "src/usb/*.h"
+                },
+                {
+                    "include": "src/usb/*.c"
+                },
+                {
+                    "include": "examples/lcd-i2c/**/*.h"
+                },
+                {
+                    "include": "examples/lcd-i2c/app/main.c"
+                },
+                {
+                    "include": "examples/lcd-i2c/i2c/*.c"
+                },
+                {
+                    "include": "examples/lcd-i2c/lcd/*.c"
                 }
             ]
         }
@@ -45,6 +80,24 @@
             "toolchain": "default-XC8",
             "fileSet": "default",
             "imagePath": "./out/PICnUSB/default.elf",
+            "packs": [
+                {
+                    "vendor": "Microchip",
+                    "name": "PIC12-16F1xxx_DFP",
+                    "version": "1.10.270"
+                }
+            ],
+            "includeLegacyMacros": true
+        },
+        {
+            "name": "lcd-i2c",
+            "device": "PIC16F1455",
+            "imageType": "application",
+            "tool": "PICkit Basic",
+            "toolProperties": "default-tool-base",
+            "toolchain": "default-XC8",
+            "fileSet": "lcd-i2c",
+            "imagePath": "./out/PICnUSB/lcd-i2c.elf",
             "packs": [
                 {
                     "vendor": "Microchip",
