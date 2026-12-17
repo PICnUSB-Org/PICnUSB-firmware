@@ -26,6 +26,7 @@ import lcd
 def run(token):
     """Coalesce rapid events and stop after the final frame or 30 idle minutes."""
     last = None
+    displayed = None
     sent = 0
     retries = 0
     while True:
@@ -50,7 +51,9 @@ def run(token):
                                 turn["final"])
             # Include the typing time in the refresh period.
             last, sent = current, time.monotonic()
-            success = lcd.update(message)
+            # Only the clock and spinner change between identical status frames.
+            success = lcd.update(message, instant=current == displayed)
+            displayed = current if success else None
             if turn["final"]:
                 retries += 1
                 if success or retries >= 3:

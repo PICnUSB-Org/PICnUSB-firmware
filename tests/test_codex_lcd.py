@@ -68,6 +68,11 @@ class DisplayTest(unittest.TestCase):
         link.readline.side_effect = [lcd.IDENTITY, b"40", b"40"]
         self.assertEqual(lcd.update("x" * 31), "COM99")
         self.assertGreater(link.timeout, 31 * 0.020)
+        link.readline.side_effect = [lcd.IDENTITY, b"40", b"40"]
+        self.assertEqual(lcd.update("tick", instant=True), "COM99")
+        self.assertEqual(link.write.call_args.args[0],
+                         b"LCD:SPEED 0\nLCD:PRINT tick\nLCD:SPEED 40\nLCD:SPEED?\n")
+        self.assertEqual(link.timeout, 0.45)
         link.readline.side_effect = [lcd.IDENTITY, b"40", b"WAIT lcd", b"40"]
         self.assertIsNone(lcd.update("test"))
         for invalid in ("evil\nLCD:SPEED 0", "x" * 32, "\u2603"):
@@ -121,6 +126,27 @@ class IntegrationTest(unittest.TestCase):
         worker.control("on")
         with hooks.state() as data:
             self.assertTrue(data["enabled"])
+
+    @patch("worker.time.sleep")
+    @patch("worker.time.monotonic", side_effect=range(10, 30))
+    @patch("lcd.update", side_effect=["COM99", None, "COM99", "COM99", "COM99"])
+    def test_refresh_speed(self, update, monotonic, sleep):
+        with hooks.state() as data:
+            data["worker"] = "test"
+            hooks.transition(data, event("UserPromptSubmit"), worker.time.time())
+
+        def advance(_):
+            with hooks.state() as data:
+                if update.call_count == 3:
+                    hooks.transition(data, event("PreToolUse", tool_name="Edit"), worker.time.time())
+                if update.call_count == 4:
+                    hooks.transition(data, event("Stop"), worker.time.time())
+
+        sleep.side_effect = advance
+        worker.run("test")
+        # Initial frame, clock tick, reconnect, new activity and final result.
+        self.assertEqual([call.kwargs["instant"] for call in update.call_args_list],
+                         [False, True, False, False, False])
 
     def test_progress(self):
         data = {"enabled": True}

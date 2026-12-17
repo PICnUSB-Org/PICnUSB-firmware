@@ -46,7 +46,7 @@ def frame(model, activity, seconds, final=False):
     return f"{model_label(model):15}{marker}{activity[:9]:9} {clock:>5}"
 
 
-def update(message=None):
+def update(message=None, *, instant=False):
     """Return the verified port, or None if absent, busy or unresponsive."""
     if message is not None and (len(message) > 31 or not message.isascii()
                                 or (message and not message.isprintable())):
@@ -76,8 +76,9 @@ def update(message=None):
 
                 # The firmware processes the speed query only after typing.
                 # Keep DTR asserted until it confirms the original speed.
-                link.timeout = 0.45 + len(message) * TYPE_INTERVAL_MS / 1000
-                packet = (f"LCD:SPEED {TYPE_INTERVAL_MS}\nLCD:PRINT {message}".encode("ascii")
+                interval = 0 if instant else TYPE_INTERVAL_MS
+                link.timeout = 0.45 + len(message) * interval / 1000
+                packet = (f"LCD:SPEED {interval}\nLCD:PRINT {message}".encode("ascii")
                           + b"\nLCD:SPEED " + speed + b"\nLCD:SPEED?\n")
                 link.write(packet)
                 reply = link.readline().strip()

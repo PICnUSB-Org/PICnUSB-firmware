@@ -134,9 +134,10 @@ activity labels, model, timing, identifiers and control state under
 paths and replies stay off the screen. `Done!` means the turn ended. A
 reported tool error can show `Check log`. Check Codex for the actual result.
 
-The worker checks the USB ID and firmware identity on each update, temporarily
-sets `LCD:SPEED 20` (20 ms per character) and restores the previous interval
-before closing the port. A full screen takes about 0.6 seconds to type.
+The worker checks the USB ID and firmware identity on each update. It uses
+`LCD:SPEED 0` when only the clock and spinner change. New prompts, model
+changes, activities and results use `LCD:SPEED 20` (about 0.6 seconds for a
+full screen). The worker restores the previous speed before closing the port.
 It retries busy or missing displays during an active turn. After three failed
 final updates or 30 minutes without a new event the worker exits.
 
