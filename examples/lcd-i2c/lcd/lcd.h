@@ -24,7 +24,9 @@
 
 enum {
     kLcdColumns = 16,
+    kLcdMaxText = 2 * kLcdColumns - 1,  // Reserve the last cell for the cursor.
     kLcdTickMs = 5,
+    kLcdClearTicks = 2,
 };
 
 typedef enum {
@@ -42,6 +44,13 @@ typedef enum {
  * @note Call in main context. Continue only while the result is pending.
  */
 LcdInitResult LcdInitAdvance(uint8_t address, uint8_t *step, uint8_t *wait_ticks);
+
+/**
+ * @brief Clear both rows and return the cursor to the first cell.
+ * @param address Seven-bit I2C address of the expander.
+ * @return True on success. Wait kLcdClearTicks before the next operation.
+ */
+bool LcdClear(uint8_t address);
 
 /**
  * @brief Position the cursor at the first cell of the requested row.

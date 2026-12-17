@@ -1,7 +1,7 @@
 # I²C LCD
 
 The `lcd-i2c` example turns on the backlight of a 5 V Surenoo SLC1602Q 16×2 display
-with a PCF8574T I²C expander and accepts row commands over USB serial. The
+with a PCF8574T I²C expander and types messages received over USB serial. The
 PIC16F1455 uses its MSSP peripheral at 100 kHz to drive the
 AIP31066 (HD44780-compatible) controller in 4-bit mode. [Surenoo SLC1602Q module](https://www.surenoo.com/products/7957705) · [AliExpress listing](https://pl.aliexpress.com/item/1005004019013572.html)
 
@@ -39,12 +39,7 @@ The build produces `out/PICnUSB/lcd-i2c.hex` and `out/PICnUSB/lcd-i2c.elf`.
 Disconnect the LCD during ICSP programming because SDA and SCL share the
 programmer's PGEC and PGED pins. After programming, power off, disconnect the
 programmer, connect the LCD, and reapply USB power. The backlight comes on
-and the display shows the following startup text.
-
-```text
-|MaxEELabs       |
-|         PINnUSB|
-```
+and a cursor blinks in the upper-left corner of the blank display.
 
 ## Send text over USB
 
@@ -56,25 +51,103 @@ Use `*IDN?` to identify the firmware running on that port.
 | Command | Result |
 | --- | --- |
 | `*IDN?` | `PICnUSB LCD, MaxEELabs, 1.0.0` |
-| `LCD:LINE1 Hello` | Replaces the first row with `Hello` |
-| `LCD:LINE2 Second row` | Replaces the second row with `Second row` |
-| `LCD:LINE1` or `LCD:LINE2` | Clears the selected row |
+| `LCD:PRINT Hello` | Clears both rows and types `Hello` from the top left |
+| `LCD:PRINT` | Clears the display and returns the cursor to the top left |
+| `LCD:SPEED 40` | Sets the interval between characters in milliseconds (default 40) |
+| `LCD:SPEED 0` | Prints as fast as the display allows |
+| `LCD:SPEED?` | Returns the current interval as a decimal integer |
 
 End commands with CR, LF, or CRLF. Command names are case-insensitive.
-Each row accepts up to 16 printable ASCII characters. Text keeps its case
-and spaces after the first separator. Short writes pad the selected row with
-spaces. Successful writes are silent. Invalid commands and overlong text return
-`ERR`. Replies end in CRLF.
+Each message accepts up to 31 printable ASCII characters. Text keeps its case
+and all spaces after the first separator. The blinking cursor moves to the
+start of the second row after character 16. At 31 characters it occupies the
+last cell. For example, `LCD:PRINT 0123456789ABCDEFHello` displays the
+following, with `█` marking the cursor.
+
+```text
+|0123456789ABCDEF|
+|Hello█          |
+```
+
+Set the interval to an integer from 0 to 100 ms. The firmware uses a 5 ms
+timer and carries fractional ticks between characters. At short intervals
+the I²C transfer time limits the actual speed. Commands run in order, so a
+speed change applies to the next message. The setting survives reconnects
+and resets to 40 ms on firmware restart.
+
+Successful writes are silent. Invalid commands, overlong messages and invalid
+intervals return `ERR` without changing the display or speed. Replies end in CRLF.
 
 If the firmware cannot communicate with the display, the onboard RGB LED
 flashes dim red three times, pauses, and repeats. The port still answers `*IDN?`.
-Row writes return `WAIT lcd` while the display is unavailable or if a transfer
-fails. After recovery the LED goes dark and the startup text reappears. Resend
-any writes that returned `WAIT lcd`.
+Prints return `WAIT lcd` while the display is unavailable or if a transfer
+fails. After recovery the LED goes dark and the blank display shows the
+blinking cursor again. Resend any writes that returned `WAIT lcd`.
 
 For a disconnected-display check, leave 4.7 kΩ pull-ups from SDA and SCL to
 VMCU on the PICnUSB side so the bus still has defined idle levels without the
 display connected.
+
+## Use the LCD as a Codex activity monitor
+
+The [Codex LCD skill](skills/codex-lcd/SKILL.md) shows the active model on the first
+row and the current activity and elapsed time on the second. A moving marker
+updates about every two seconds. The final screen stays until the next prompt.
+
+```text
+|GPT-6.3 Astra  /|
+|Building  00:18█|
+```
+
+### Install on Windows
+
+Use Python 3.10 or later with pip and a local Codex installation that supports
+[command hooks](https://developers.openai.com/codex/hooks/). Close any serial
+terminal using the LCD. From the firmware repository root, run
+
+```sh
+python -B examples/lcd-i2c/skills/codex-lcd/scripts/install.py
+```
+
+The installer installs pySerial 3.5 if needed, copies the skill into
+`~/.codex/skills/codex-lcd` and adds six command hooks to `~/.codex/hooks.json`.
+It respects `CODEX_HOME`. Re-run the command to update the installed copy.
+
+Review and trust the LCD hooks in **Settings → Hooks** or use `/hooks` in the
+CLI. Start a new session to pick up the skill and hooks. With the monitor
+enabled, prompts in any local project start the display automatically.
+
+| Ask Codex | Result |
+| --- | --- |
+| `LCD status` | Check the preference and probe for the LCD |
+| `LCD status off` | Stop updates globally and clear the LCD if available |
+| `LCD status on` | Resume updates from the next prompt |
+| `LCD clear` | Clear the screen until the next prompt |
+| `LCD demo` | Run an eight-second animation with sample activities |
+
+You can also run `python -B examples/lcd-i2c/skills/codex-lcd/scripts/worker.py demo`
+directly. Substitute `on`, `off`, `status` or `clear` for `demo` as needed.
+
+The monitor starts enabled. Hooks classify tools locally and save only
+activity labels, model, timing, identifiers and control state under
+`~/.codex/codex-lcd`. The latest prompt owns the display. Commands, prompts,
+paths and replies stay off the screen. `Done!` means the turn ended. A
+reported tool error can show `Check log`. Check Codex for the actual result.
+
+The worker checks the USB ID and firmware identity on each update, temporarily
+sets `LCD:SPEED 20` (20 ms per character) and restores the previous interval
+before closing the port. A full screen takes about 0.6 seconds to type.
+It retries busy or missing displays during an active turn. After three failed
+final updates or 30 minutes without a new event the worker exits.
+
+### Uninstall
+
+Run the following command to remove the installed skill and its hooks.
+The local preference and pySerial remain available for reuse.
+
+```sh
+python -B examples/lcd-i2c/skills/codex-lcd/scripts/install.py --uninstall
+```
 
 ## Display variants
 

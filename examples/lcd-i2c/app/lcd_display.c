@@ -28,7 +28,6 @@
 
 #include "board_led.h"
 #include "i2c.h"
-#include "lcd_command.h"
 
 enum {
     kFirstPcfAddress = 0x20,
@@ -44,9 +43,10 @@ typedef enum {
     kPowerUp,
     kScan,
     kInit,
-    kStartup,
     kReady,
-    kWriteCommand,
+    kClear,
+    kTyping,
+    kWrap,
     kBlink,
 } DisplayState;
 
@@ -57,10 +57,12 @@ static uint8_t init_step;
 static uint8_t wait_ticks;
 static uint8_t blink_step;
 
-// The display owns the active row buffer until the final byte or a bus error.
-static uint8_t display_row;
-static uint8_t display_column;
-static char display_text[kLcdColumns];
+// The active message survives CDC session resets until completion or failure.
+static char display_text[kLcdMaxText];
+static uint8_t text_length;
+static uint8_t position;
+static uint8_t spacing_ms;
+static uint8_t elapsed_ms;
 
 void LcdDisplayInit(void) {
     BoardLedInit();
@@ -76,28 +78,22 @@ void LcdDisplayInit(void) {
     T2CON = 0x76;
 }
 
-/**
- * @brief Start a row at its first column before writing any data.
- * @param row Zero-based row number.
- */
-static void StartRow(uint8_t row) {
-    display_row = row;
-    display_column = kLcdColumns;  // Sentinel for the pending cursor command.
-}
-
-bool LcdDisplaySubmitRow(uint8_t row, const char text[kLcdColumns]) {
-    if (display_state != kReady || row > 1) {
+bool LcdDisplaySubmit(const char *text, uint8_t length, uint8_t interval_ms) {
+    if (display_state != kReady || length > kLcdMaxText || interval_ms > 100) {
         return false;
     }
 
-    memcpy(display_text, text, sizeof(display_text));
-    StartRow(row);
-    display_state = kWriteCommand;
+    memcpy(display_text, text, length);
+    text_length = length;
+    position = 0;
+    spacing_ms = interval_ms;
+    display_state = kClear;
     return true;
 }
 
 bool LcdDisplayIsWriting(void) {
-    return display_state == kWriteCommand;
+    return display_state == kClear || display_state == kTyping ||
+           display_state == kWrap;
 }
 
 /**
@@ -136,7 +132,7 @@ static void ScanAdvance(void) {
 }
 
 /**
- * @brief Run an initialization step and prepare the first startup row.
+ * @brief Finish initialization with a blank display and blinking cursor.
  */
 static void InitAdvance(void) {
     LcdInitResult result = LcdInitAdvance(address, &init_step, &wait_ticks);
@@ -148,9 +144,7 @@ static void InitAdvance(void) {
         return;
     }
 
-    StartRow(0);
-    LcdStartupRow(0, display_text);
-    display_state = kStartup;
+    display_state = kReady;
 }
 
 /**
@@ -170,40 +164,59 @@ static void BlinkAdvance(void) {
 }
 
 /**
- * @brief Send the next cursor command or data byte of the active row.
- * @return False if the I2C transfer fails.
+ * @brief Advance a message by at most one LCD transfer between USB polls.
+ * @param tick True if Timer2 elapsed since the previous poll.
+ * @return A one-shot result after the cursor settles or a transfer fails.
  */
-static bool SendRowByte(void) {
-    if (display_column == kLcdColumns) {
-        display_column = 0;
-        return LcdSetRow(address, display_row);
-    }
+static LcdWriteEvent PrintAdvance(bool tick) {
+    if (display_state == kClear) {
+        if (!LcdClear(address)) {
+            StartBlink();
+            return kLcdWriteFailed;
+        }
 
-    return LcdWriteChar(address, display_text[display_column++]);
-}
-
-/**
- * @brief Update the row and release it on completion or a bus fault.
- * @return A one-shot event for a host row write, including a failed transfer.
- */
-static LcdWriteEvent RowAdvance(void) {
-    bool host_write = LcdDisplayIsWriting();
-    if (!SendRowByte()) {
-        StartBlink();
-        return host_write ? kLcdWriteFailed : kLcdNoWriteEvent;
-    }
-    if (display_column != kLcdColumns) {
+        wait_ticks = kLcdClearTicks;
+        elapsed_ms = spacing_ms;  // First character follows the clear delay.
+        display_state = kTyping;
         return kLcdNoWriteEvent;
     }
 
-    if (!host_write && display_row == 0) {
-        StartRow(1);
-        LcdStartupRow(1, display_text);
+    // Carry fractional ticks forward for intervals such as 7 ms.
+    if (tick && elapsed_ms < spacing_ms) {
+        elapsed_ms += kLcdTickMs;
+    }
+
+    if (display_state == kWrap) {
+        // DDRAM after column 16 is off-screen, even for an exact row of text.
+        if (!LcdSetRow(address, 1)) {
+            StartBlink();
+            return kLcdWriteFailed;
+        }
+
+        display_state = kTyping;
+    } else if (position < text_length) {
+        if (elapsed_ms < spacing_ms) {
+            return kLcdNoWriteEvent;
+        }
+
+        if (!LcdWriteChar(address, display_text[position])) {
+            StartBlink();
+            return kLcdWriteFailed;
+        }
+
+        elapsed_ms -= spacing_ms;
+        if (++position == kLcdColumns) {
+            display_state = kWrap;
+            return kLcdNoWriteEvent;
+        }
+    }
+
+    if (position < text_length) {
         return kLcdNoWriteEvent;
     }
 
     display_state = kReady;
-    return host_write ? kLcdWriteComplete : kLcdNoWriteEvent;
+    return kLcdWriteComplete;
 }
 
 LcdWriteEvent LcdDisplayTasks(void) {
@@ -229,9 +242,10 @@ LcdWriteEvent LcdDisplayTasks(void) {
             InitAdvance();
             break;
 
-        case kStartup:
-        case kWriteCommand:
-            return RowAdvance();
+        case kClear:
+        case kTyping:
+        case kWrap:
+            return PrintAdvance(tick);
 
         case kBlink:
             BlinkAdvance();

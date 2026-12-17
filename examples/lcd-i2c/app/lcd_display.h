@@ -37,23 +37,24 @@ typedef enum {
 void LcdDisplayInit(void);
 
 /**
- * @brief Advance display discovery, initialization, a row write, or the LED.
- * @return Completion or failure of a submitted row, once per write.
+ * @brief Advance display discovery, initialization, printing, or the LED.
+ * @return Completion or failure of a submitted message, once per write.
  * @note Main context. Each call does at most one probe or LCD byte.
  */
 LcdWriteEvent LcdDisplayTasks(void);
 
 /**
- * @brief Queue a complete row for writing.
- * @param row Zero-based row number, 0 or 1.
- * @param text Exactly kLcdColumns characters, copied before returning.
+ * @brief Clear the screen and type a message from the first cell.
+ * @param text Caller-owned bytes, copied before returning.
+ * @param length Up to kLcdMaxText bytes. Zero clears the display.
+ * @param interval_ms Requested character spacing, 0 to 100 ms. Zero skips pacing.
  * @return True when accepted. A false result leaves the display state intact.
  */
-bool LcdDisplaySubmitRow(uint8_t row, const char text[kLcdColumns]);
+bool LcdDisplaySubmit(const char *text, uint8_t length, uint8_t interval_ms);
 
 /**
- * @brief Check whether an accepted row still has bytes to write.
- * @return True while the application owns an in-flight row write.
+ * @brief Check whether a submitted message is still in progress.
+ * @return True through clearing, typing and final cursor positioning.
  */
 bool LcdDisplayIsWriting(void);
 

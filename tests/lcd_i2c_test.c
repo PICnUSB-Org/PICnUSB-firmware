@@ -26,14 +26,32 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "xc.h"
+#include "board_led.h"
 #include "i2c.h"
 #include "lcd.h"
 #include "lcd_command.h"
+#include "lcd_display.h"
 
-static char row_text[kLcdColumns];
-static uint8_t port_writes[6 * (kLcdColumns + 1)];
+MockPir1 PIR1bits;
+uint8_t T2CON, TMR2, PR2;
+
+static LcdArguments args;
+static uint8_t port_writes[6 * (kLcdMaxText + 2)];
 static size_t port_count;
 static bool acknowledge = true;
+
+void BoardLedInit(void) {}
+
+void BoardLedSet(BoardLedColor color) {
+    (void)color;
+}
+
+void I2cInit(void) {}
+
+bool I2cProbe(uint8_t address) {
+    return address == 0x27;
+}
 
 /**
  * @brief Record a port write and return the configured acknowledgement.
@@ -51,7 +69,7 @@ bool I2cWriteByte(uint8_t address, uint8_t value) {
 static void ExpectFeed(const char *text, LcdCommand expected) {
     LcdCommand command = kLcdCommandPending;
     while (*text != '\0') {
-        LcdCommand next = LcdCommandFeed((uint8_t)*text++, row_text);
+        LcdCommand next = LcdCommandFeed((uint8_t)*text++, &args);
         if (next != kLcdCommandPending) {
             assert(command == kLcdCommandPending);
             command = next;
@@ -78,51 +96,113 @@ static void ExpectLcdByte(size_t index, uint8_t byte, uint8_t control) {
 }
 
 /**
- * @brief Check formatted row contents, the cursor command, and all data bytes.
+ * @brief Simulate Timer2 boundaries independently of foreground polls.
  */
-static void ExpectRowWrite(uint8_t row, uint8_t cursor, const char *expected) {
-    assert(memcmp(row_text, expected, kLcdColumns) == 0);
+static LcdWriteEvent Poll(bool tick) {
+    PIR1bits.TMR2IF = tick;
+    return LcdDisplayTasks();
+}
+
+/**
+ * @brief Exercise a whole print, including clear settling and visible wrapping.
+ */
+static void ExpectPrint(uint8_t length, uint8_t interval) {
+    const char *text = "0123456789ABCDEFabcdefghijklmno";
     port_count = 0;
-    assert(LcdSetRow(0x27, row));
-    for (uint8_t i = 0; i < kLcdColumns; ++i) {
-        assert(LcdWriteChar(0x27, row_text[i]));
+    assert(LcdDisplaySubmit(text, length, interval));
+    assert(!LcdDisplaySubmit(text, 1, interval));
+    assert(Poll(false) == kLcdNoWriteEvent);
+    ExpectLcdByte(0, 0x01, 0);
+    assert(Poll(true) == kLcdNoWriteEvent);
+    assert(port_count == 6);
+
+    LcdWriteEvent event = Poll(true);
+    size_t index = 1;
+    unsigned ticks = 0;
+    for (uint8_t i = 0; i < length; ++i) {
+        while (ticks * kLcdTickMs < i * interval) {
+            assert(port_count == index * 6);
+            assert(event == kLcdNoWriteEvent);
+            event = Poll(true);
+            ++ticks;
+        }
+        if (port_count == index * 6) {
+            event = Poll(false);
+        }
+
+        assert(port_count == (index + 1) * 6);
+        ExpectLcdByte(index++, (uint8_t)text[i], 1);
+        if (i + 1 == kLcdColumns) {
+            assert(event == kLcdNoWriteEvent);
+            event = Poll(false);
+            ExpectLcdByte(index++, 0xC0, 0);
+        }
     }
-    assert(port_count == sizeof(port_writes));
-    ExpectLcdByte(0, cursor, 0);
-    for (uint8_t i = 0; i < kLcdColumns; ++i) {
-        ExpectLcdByte(i + 1, (uint8_t)expected[i], 1);
+
+    assert(event == kLcdWriteComplete);
+    assert(!LcdDisplayIsWriting());
+    assert(Poll(false) == kLcdNoWriteEvent);
+    assert(port_count == index * 6);
+}
+
+/**
+ * @brief Verify discovery and the final cursor/blink instruction.
+ */
+static void ExpectStartup(void) {
+    port_count = 0;
+    for (unsigned i = 0; i < 250; ++i) {
+        assert(Poll(true) == kLcdNoWriteEvent);
     }
+    assert(port_count == 13 + 5 * 6);
+    ExpectNibble(1, 0x38);
+    ExpectNibble(10, 0x28);
+    ExpectNibble(37, 0x08);
+    ExpectNibble(40, 0xF8);
 }
 
 int main(void) {
-    LcdStartupRow(0, row_text);
-    ExpectRowWrite(0, 0x80, "MaxEELabs       ");
-    LcdStartupRow(1, row_text);
-    ExpectRowWrite(1, 0xC0, "         PINnUSB");
-
     ExpectFeed("*iDn?\r\n", kLcdCommandIdentify);
-    ExpectFeed("lcd:li", kLcdCommandPending);
-    ExpectFeed("ne1  MiXeD\n", kLcdCommandLine1);
-    ExpectRowWrite(0, 0x80, " MiXeD          ");
-    ExpectFeed("LCD:LINE2 0123456789ABCDEF\r", kLcdCommandLine2);
-    ExpectRowWrite(1, 0xC0, "0123456789ABCDEF");
-    ExpectFeed("LCD:LINE2 0123456789ABCDEFG\r\n", kLcdCommandInvalid);
-    ExpectFeed("LCD:LINE0 Hi\n", kLcdCommandInvalid);
-    ExpectFeed("LCD:LINE1?\n", kLcdCommandInvalid);
-    ExpectFeed("LCD:LINE1\tbad\n", kLcdCommandInvalid);
-    assert(memcmp(row_text, "0123456789ABCDEF", kLcdColumns) == 0);
-
-    ExpectFeed("LCD:LINE1\r\n", kLcdCommandLine1);
-    ExpectRowWrite(0, 0x80, "                ");
-    ExpectFeed("LCD:LINE2 \n", kLcdCommandLine2);
-    ExpectRowWrite(1, 0xC0, "                ");
-    ExpectFeed("LCD:LINE1 held", kLcdCommandPending);
+    ExpectFeed("lcd:pr", kLcdCommandPending);
+    ExpectFeed("int  MiXeD \n", kLcdCommandPrint);
+    assert(args.length == 7 && memcmp(args.text, " MiXeD ", 7) == 0);
+    ExpectFeed("LCD:PRINT\r\n", kLcdCommandPrint);
+    assert(args.length == 0);
+    ExpectFeed("LCD:PRINT \n", kLcdCommandPrint);
+    assert(args.length == 0);
+    ExpectFeed("LCD:PRINT 0123456789ABCDEFabcdefghijklmno\r", kLcdCommandPrint);
+    assert(args.length == 31 && args.text[30] == 'o');
+    ExpectFeed("LCD:PRINT 0123456789ABCDEFabcdefghijklmnop\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:LINE1 Hi\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:LINE2 Hi\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:PRINT?\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:PRINT\tbad\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:PRINT held", kLcdCommandPending);
     LcdCommandReset();
     ExpectFeed("\r\n", kLcdCommandPending);
 
+    ExpectFeed("lcd:speed?\n", kLcdCommandSpeedQuery);
+    ExpectFeed("LCD:SPEED 0\n", kLcdCommandSpeed);
+    assert(args.interval_ms == 0);
+    ExpectFeed("LCD:SPEED 1\n", kLcdCommandSpeed);
+    assert(args.interval_ms == 1);
+    ExpectFeed("LCD:SPEED 5\n", kLcdCommandSpeed);
+    assert(args.interval_ms == 5);
+    ExpectFeed("LCD:SPEED 40\n", kLcdCommandSpeed);
+    assert(args.interval_ms == 40);
+    ExpectFeed("LCD:SPEED 99\n", kLcdCommandSpeed);
+    assert(args.interval_ms == 99);
+    ExpectFeed("LCD:SPEED 100\n", kLcdCommandSpeed);
+    assert(args.interval_ms == 100);
+    ExpectFeed("LCD:SPEED 101\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:SPEED 256\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:SPEED -1\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:SPEED 3.5\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:SPEED\n", kLcdCommandInvalid);
+    ExpectFeed("LCD:SPEED \n", kLcdCommandInvalid);
+    assert(args.interval_ms == 100);
+
     uint8_t step = 0;
     uint8_t wait = 0;
-    port_count = 0;
     acknowledge = false;
     assert(LcdInitAdvance(0x27, &step, &wait) == kLcdInitFailed);
     assert(step == 0);
@@ -133,7 +213,26 @@ int main(void) {
     }
     assert(step == 10);
     assert(port_writes[0] == 0x08);
-    ExpectNibble(1, 0x38);
-    ExpectNibble(10, 0x28);
+
+    LcdDisplayInit();
+    ExpectStartup();
+    ExpectPrint(0, 40);
+    ExpectPrint(1, 100);
+    ExpectPrint(15, 5);
+    ExpectPrint(16, 40);
+    ExpectPrint(17, 100);
+    ExpectPrint(30, 99);
+    ExpectPrint(31, 1);
+    ExpectPrint(31, 0);
+    assert(!LcdDisplaySubmit("x", 32, 0));
+
+    port_count = 0;
+    acknowledge = false;
+    assert(LcdDisplaySubmit("x", 1, 0));
+    assert(Poll(false) == kLcdWriteFailed);
+    assert(!LcdDisplaySubmit("x", 1, 0));
+    acknowledge = true;
+    ExpectStartup();
+    ExpectPrint(1, 0);
     return 0;
 }

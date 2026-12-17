@@ -18,14 +18,14 @@
 
 /**
  * @file lcd_command.c
- * @brief Parse one CDC command line and prepare fixed-width LCD rows.
+ * @brief Validate CDC print and timing commands before dispatch.
  */
 #include "lcd_command.h"
 
 #include <stdbool.h>
 
-// "LCD:LINE1 ", followed by up to one row of printable ASCII.
-enum { kTextOffset = 10, kCommandCapacity = kTextOffset + kLcdColumns };
+// PRINT and SPEED have the same separator position.
+enum { kTextOffset = 10, kCommandCapacity = kTextOffset + kLcdMaxText };
 
 // The parser owns the input until a terminator or a session reset.
 static char command[kCommandCapacity];
@@ -56,43 +56,57 @@ static bool MatchesPrefix(const char *prefix) {
 }
 
 /**
- * @brief Copy text into a caller-owned row and pad unused cells with spaces.
- * @note count is at most kLcdColumns.
+ * @brief Commit the decimal interval only after validating every digit.
+ * @param args Caller-owned output, unchanged on invalid input.
+ * @return Speed for 0 through 100 ms, otherwise invalid.
  */
-static void FillRow(char row[kLcdColumns], const char *text, uint8_t count) {
-    for (uint8_t i = 0; i < kLcdColumns; ++i) {
-        row[i] = i < count ? text[i] : ' ';
-    }
-}
+static LcdCommand ParseSpeed(LcdArguments *args) {
+    uint16_t value = 0;
+    for (uint8_t i = kTextOffset; i < length; ++i) {
+        if (command[i] < '0' || command[i] > '9') {
+            return kLcdCommandInvalid;
+        }
 
-void LcdStartupRow(uint8_t row, char text[kLcdColumns]) {
-    if (row == 0) {
-        FillRow(text, "MaxEELabs", sizeof("MaxEELabs") - 1);
-    } else {
-        FillRow(text, "         PINnUSB", kLcdColumns);
+        value = value * 10u + (command[i] - '0');
+        if (value > 100) {
+            return kLcdCommandInvalid;
+        }
     }
+
+    args->interval_ms = (uint8_t)value;
+    return kLcdCommandSpeed;
 }
 
 /**
- * @brief Validate a complete printable command before updating the output row.
+ * @brief Validate a complete printable command before exposing its arguments.
  * @return The recognized command or kLcdCommandInvalid.
  */
-static LcdCommand Parse(char row[kLcdColumns]) {
+static LcdCommand Parse(LcdArguments *args) {
     if (length == 5 && MatchesPrefix("*IDN?")) {
         return kLcdCommandIdentify;
     }
-    if (length < kTextOffset - 1 || !MatchesPrefix("LCD:LINE") ||
-        (command[8] != '1' && command[8] != '2') ||
-        (length >= kTextOffset && command[9] != ' ')) {
+    if (length == kTextOffset && MatchesPrefix("LCD:SPEED?")) {
+        return kLcdCommandSpeedQuery;
+    }
+
+    if (length < kTextOffset - 1 ||
+        (length >= kTextOffset && command[kTextOffset - 1] != ' ')) {
         return kLcdCommandInvalid;
     }
 
-    uint8_t count = length >= kTextOffset ? length - kTextOffset : 0;
-    FillRow(row, command + kTextOffset, count);
-    return command[8] == '1' ? kLcdCommandLine1 : kLcdCommandLine2;
+    if (length > kTextOffset && MatchesPrefix("LCD:SPEED")) {
+        return ParseSpeed(args);
+    }
+    if (!MatchesPrefix("LCD:PRINT")) {
+        return kLcdCommandInvalid;
+    }
+
+    args->text = command + kTextOffset;
+    args->length = length > kTextOffset ? length - kTextOffset : 0;
+    return kLcdCommandPrint;
 }
 
-LcdCommand LcdCommandFeed(uint8_t byte, char row[kLcdColumns]) {
+LcdCommand LcdCommandFeed(uint8_t byte, LcdArguments *args) {
     if (byte != '\r' && byte != '\n') {
         if (byte < ' ' || byte > '~' || length == sizeof(command)) {
             discard = true;
@@ -107,7 +121,7 @@ LcdCommand LcdCommandFeed(uint8_t byte, char row[kLcdColumns]) {
     if (discard) {
         result = kLcdCommandInvalid;
     } else if (length != 0) {
-        result = Parse(row);
+        result = Parse(args);
     }
 
     LcdCommandReset();

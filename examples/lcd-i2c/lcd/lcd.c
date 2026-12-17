@@ -33,7 +33,7 @@ enum {
     kDisplayOff = 0x08,
     kClearDisplay = 0x01,
     kEntryMode = 0x06,  // Advance cursor after each character.
-    kDisplayOn = 0x0C,  // Display on, cursor and blink off.
+    kDisplayOn = 0x0F,  // Keep the underline visible between block blinks.
     kSetDdram = 0x80,
     kSecondRow = 0x40,
 };
@@ -85,9 +85,16 @@ LcdInitResult LcdInitAdvance(uint8_t address, uint8_t *step,
 
     // Two tick boundaries guarantee at least 5 ms, covering the startup
     // strobes that need extra settling and the clear-display instruction.
-    *wait_ticks = (index == 1 || index == 2 || index == 7) ? 2 : 0;
+    *wait_ticks = (index == 1 || index == 2) ? 2 : 0;
+    if (index == 7) {
+        *wait_ticks = kLcdClearTicks;
+    }
     ++*step;
     return *step == sizeof(sequence) ? kLcdInitReady : kLcdInitPending;
+}
+
+bool LcdClear(uint8_t address) {
+    return WriteByte(address, kClearDisplay, 0);
 }
 
 bool LcdSetRow(uint8_t address, uint8_t row) {

@@ -44,11 +44,14 @@ static uint8_t received_at;
 static uint8_t reply[CDC_DATA_IN_EP_SIZE];
 static uint8_t reply_length;
 
-// The parser fills this scratch row. The display makes its own copy on submit.
-static char command_text[kLcdColumns];
+// The interval persists across USB sessions and display recovery.
+static uint8_t interval_ms = 40;
+
+// Dispatch consumes borrowed print text before the parser receives another byte.
+static LcdArguments arguments;
 
 /**
- * @brief Drop partial commands, queued replies, and ownership of a row result.
+ * @brief Drop partial commands, queued replies, and ownership of a print result.
  * @note An accepted LCD write may finish after the USB session closes.
  */
 static void ResetSession(void) {
@@ -134,6 +137,25 @@ static void QueueReply(const char *text) {
 }
 
 /**
+ * @brief Format the current interval into the released CDC transmit buffer.
+ * @note Call only after MLA releases the previous transmission.
+ */
+static void QueueSpeed(void) {
+    if (interval_ms == 100) {
+        QueueReply("100\r\n");
+        return;
+    }
+
+    reply_length = 0;
+    if (interval_ms >= 10) {
+        reply[reply_length++] = '0' + interval_ms / 10;
+    }
+    reply[reply_length++] = '0' + interval_ms % 10;
+    reply[reply_length++] = '\r';
+    reply[reply_length++] = '\n';
+}
+
+/**
  * @brief Route a complete command to the display or the reply queue.
  * @param command Result of a completed parser operation.
  */
@@ -147,10 +169,17 @@ static void DispatchCommand(LcdCommand command) {
             QueueReply("ERR\r\n");
             break;
 
-        case kLcdCommandLine1:
-        case kLcdCommandLine2:
-            report_write_failure = LcdDisplaySubmitRow(
-                command == kLcdCommandLine1 ? 0 : 1, command_text);
+        case kLcdCommandSpeed:
+            interval_ms = arguments.interval_ms;
+            break;
+
+        case kLcdCommandSpeedQuery:
+            QueueSpeed();
+            break;
+
+        case kLcdCommandPrint:
+            report_write_failure = LcdDisplaySubmit(
+                arguments.text, arguments.length, interval_ms);
             if (!report_write_failure) {
                 QueueReply("WAIT lcd\r\n");
             }
@@ -171,7 +200,7 @@ static void ReceiveCommand(void) {
     }
 
     while (received_at < received_length) {
-        LcdCommand command = LcdCommandFeed(received[received_at++], command_text);
+        LcdCommand command = LcdCommandFeed(received[received_at++], &arguments);
         if (command != kLcdCommandPending) {
             DispatchCommand(command);
             return;
@@ -222,7 +251,9 @@ void LcdSerialTasks(LcdWriteEvent event) {
         return;
     }
 
-    if (!LcdDisplayIsWriting()) {
-        ReceiveCommand();
+    if (LcdDisplayIsWriting()) {
+        return;
     }
+
+    ReceiveCommand();
 }
