@@ -16,6 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * @file usb_descriptors.c
+ * @brief Describe the shared CDC ACM interfaces and per-example product name.
+ */
 #include "usb.h"
 
 const USB_DEVICE_DESCRIPTOR device_dsc = {
@@ -53,10 +57,18 @@ static const uint8_t config_descriptor[] = {
 };
 
 static const uint8_t language[] = {4, USB_DESCRIPTOR_STRING, 0x09, 0x04};
+
+// Two header bytes followed by UTF-16LE code units.
 static const uint8_t product[] = {
+#ifdef PICNUSB_USB_LCD
+    32, USB_DESCRIPTOR_STRING,
+    'P', 0, 'I', 0, 'C', 0, 'n', 0, 'U', 0, 'S', 0, 'B', 0, ' ', 0,
+    'C', 0, 'D', 0, 'C', 0, ' ', 0, 'L', 0, 'C', 0, 'D', 0,
+#else
     36, USB_DESCRIPTOR_STRING,
     'P', 0, 'I', 0, 'C', 0, 'n', 0, 'U', 0, 'S', 0, 'B', 0, ' ', 0,
     'C', 0, 'D', 0, 'C', 0, ' ', 0, 'S', 0, 'e', 0, 'n', 0, 's', 0, 'e', 0,
+#endif
 };
 
 const uint8_t *const USB_CD_Ptr[] = {config_descriptor};

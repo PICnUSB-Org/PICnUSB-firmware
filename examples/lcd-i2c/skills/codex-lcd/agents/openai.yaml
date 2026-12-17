@@ -1,0 +1,7 @@
+# Copyright 2026 Maxim Pavlov (MaxEELabs)
+# SPDX-License-Identifier: Apache-2.0
+
+interface:
+  display_name: "Codex LCD"
+  short_description: "Control the PICnUSB Codex activity display"
+  default_prompt: "Use $codex-lcd to check my LCD status."

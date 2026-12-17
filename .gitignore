@@ -8,3 +8,16 @@
 /cmake/PICnUSB/*/CMakePresets.json
 
 opencode.json
+
+.generated_files/
+build/
+dist/
+nbproject/
+Makefile*
+Package-*
+private/
+_build/
+!cmake/**/user.cmake
+cmake/**/.generated/*
+cmake/**/CMake*
+out/
