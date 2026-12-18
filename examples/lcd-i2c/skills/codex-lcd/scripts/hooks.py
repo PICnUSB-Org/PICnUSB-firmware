@@ -83,14 +83,24 @@ def transition(data, event, now):
     """Only the latest root prompt can claim the shared display."""
     name = event.get("hook_event_name")
     key = [event.get("session_id"), event.get("turn_id")]
-    if not data["enabled"] or not all(key) or name not in EVENTS or event.get("agent_id"):
+    if not all(key) or name not in EVENTS or event.get("agent_id"):
         return False
 
     turn = data.get("turn", {})
+    # Remember which prompt owns the greeting if another arrives during typing.
+    wake_key = turn.get("wake_key")
+    if not data["enabled"] and not wake_key:
+        if (name != "UserPromptSubmit" or
+                (event.get("prompt") or "").strip().casefold() != "enter the matrix"):
+            return False
+        wake_key = key
+
     if name == "UserPromptSubmit":
         turn = data["turn"] = dict(key=key, start=now, final=False, model="",
                                    activity="Planning" if event.get("permission_mode") == "plan"
                                    else "Thinking")
+        if wake_key:
+            turn["wake_key"] = wake_key
     elif turn.get("key") != key or turn["final"]:
         return False
     elif name == "PermissionRequest":

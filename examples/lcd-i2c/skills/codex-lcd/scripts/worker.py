@@ -35,13 +35,31 @@ def run(token):
             if data.get("worker") != token:
                 return
             turn = data.get("turn")
-            if not data["enabled"] or not turn:
+            if not turn or not (data["enabled"] or turn.get("wake_key")):
                 data.pop("worker_until", None)
                 return
             if data.get("worker_until", 0) < now + 2:
                 data["worker_until"] = now + 5
             if not turn["final"] and now - turn["updated"] >= 1800:
                 turn.update(activity="Timed out", final=True, updated=now)
+
+        if turn.get("wake_key"):
+            # The LCD acknowledges only after typing. A missing LCD still allows
+            # the preference to be saved, just like the normal on command.
+            lcd.update("Wake up, Neo...", interval=100)
+            with hooks.state() as data:
+                if data.get("worker") != token:
+                    return
+                # An explicit off or clear during playback cancels the wake.
+                pending = data.get("turn", {})
+                if pending.get("wake_key") == turn["wake_key"]:
+                    data["enabled"] = True
+                    # Retire only the wake prompt so its Stop cannot print Done!
+                    if pending.pop("wake_key") == pending["key"]:
+                        del data["turn"]
+                        data.pop("worker_until", None)
+                        return
+            continue
 
         current = (turn["key"], turn["activity"], turn["model"], turn["final"])
         elapsed = time.monotonic() - sent
