@@ -16,6 +16,10 @@ absolute path to this skill. Map the user's intent to one action.
 | LCD clear, keeping the preference | `clear` |
 | LCD demo | `demo` |
 
+The prompt hook handles standalone `enter the matrix` automatically when
+monitoring is off. Let it type `Wake up, Neo...` and enable monitoring without
+running a manual command. The greeting stays until the next prompt.
+
 Report the actual result. A busy or absent display does not prevent saving
 the on/off setting. Only run a demo when requested. Hooks manage ordinary
 turns automatically. Do not send manual progress updates or prompt content.

@@ -122,6 +122,7 @@ enabled, prompts in any local project start the display automatically.
 | `LCD status` | Check the preference and probe for the LCD |
 | `LCD status off` | Stop updates globally and clear the LCD if available |
 | `LCD status on` | Resume updates from the next prompt |
+| `enter the matrix` | When off, type `Wake up, Neo...` at 100 ms per character, then enable monitoring. The greeting stays until the next prompt. |
 | `LCD clear` | Clear the screen until the next prompt |
 | `LCD demo` | Run an eight-second animation with sample activities |
 
